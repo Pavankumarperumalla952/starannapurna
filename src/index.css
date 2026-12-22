@@ -1,0 +1,83 @@
+@import "tailwindcss";
+
+@theme {
+  --font-serif: "Playfair Display", Georgia, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  --color-espresso: #26150B;
+  --color-walnut: #3B2214;
+  --color-umber: #6B5340;
+  --color-cream: #F6EEDF;
+  --color-cream-dark: #ECE0CB;
+  --color-ivory: #FFFDF8;
+  --color-gold: #D9AC54;
+  --color-gold-hover: #C8983D;
+  --color-gold-light: #E9C878;
+  --color-gold-border: #E5D4B3;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+    background-color: #F6EEDF;
+    color: #321E11;
+  }
+
+  body {
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-serif);
+  }
+}
+
+/* Smooth page transitions */
+@keyframes sa-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes sa-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-sa-fade-up {
+  animation: sa-fade-up 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-sa-slide-in {
+  animation: sa-slide-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.card-luxury-shadow {
+  box-shadow: 0 18px 44px -20px rgba(50, 30, 17, 0.22), 0 4px 14px -4px rgba(50, 30, 17, 0.06);
+}
+
+.card-luxury-shadow-hover {
+  box-shadow: 0 26px 56px -22px rgba(50, 30, 17, 0.30), 0 8px 22px -6px rgba(50, 30, 17, 0.09);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-sa-fade-up,
+  .animate-sa-slide-in {
+    animation: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}

@@ -1,0 +1,299 @@
+{
+  "entities": {
+    "Order": {
+      "title": "Order",
+      "description": "A customer takeaway order supporting lifecycle tracking, atomic cancellation, payment method, and refund status.",
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 32,
+          "description": "Human-readable order identifier (e.g. SA-4821)."
+        },
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the customer who placed the order."
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 20
+        },
+        "pickupTime": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of ordered dish snapshots (max 40 entries)."
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "gst": {
+          "type": "number"
+        },
+        "packaging": {
+          "type": "number"
+        },
+        "total": {
+          "type": "number"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["Cash on Delivery", "Online Payment"]
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["Pending", "Paid", "Refund Initiated", "Refunded", "Void"]
+        },
+        "refundStatus": {
+          "type": "string",
+          "enum": ["None", "Pending", "Processing", "Refunded"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Placed", "Confirmed", "Preparing", "Ready", "Completed", "Cancelled"]
+        },
+        "cancellationReason": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "cancellationNote": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "cancelledAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "orderId",
+        "ownerId",
+        "customerName",
+        "phone",
+        "pickupTime",
+        "notes",
+        "items",
+        "subtotal",
+        "gst",
+        "packaging",
+        "total",
+        "paymentMethod",
+        "paymentStatus",
+        "refundStatus",
+        "status",
+        "cancellationReason",
+        "cancellationNote",
+        "cancelledAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Reservation": {
+      "title": "Reservation",
+      "description": "A customer dine-in table booking with optional pre-ordered dishes.",
+      "type": "object",
+      "properties": {
+        "reservationId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 32
+        },
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "guestName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 20
+        },
+        "date": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20
+        },
+        "timeSlot": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 20
+        },
+        "guests": {
+          "type": "number"
+        },
+        "seating": {
+          "type": "string",
+          "enum": ["Indoor AC", "Family Booth", "Private Dining", "Window Table"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "preOrderItems": {
+          "type": "array"
+        },
+        "preOrderTotal": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Confirmed", "Cancelled"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "reservationId",
+        "ownerId",
+        "guestName",
+        "phone",
+        "date",
+        "timeSlot",
+        "guests",
+        "seating",
+        "notes",
+        "preOrderItems",
+        "preOrderTotal",
+        "status",
+        "createdAt"
+      ]
+    },
+    "AdminNotification": {
+      "title": "AdminNotification",
+      "description": "Immediate admin alert created atomically when a customer cancels an order.",
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 32
+        },
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "type": {
+          "type": "string",
+          "enum": ["order_cancelled"]
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 20
+        },
+        "cancellationReason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "cancellationNote": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["Cash on Delivery", "Online Payment"]
+        },
+        "refundStatus": {
+          "type": "string",
+          "enum": ["None", "Pending", "Processing", "Refunded"]
+        },
+        "total": {
+          "type": "number"
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "orderId",
+        "ownerId",
+        "type",
+        "customerName",
+        "phone",
+        "cancellationReason",
+        "cancellationNote",
+        "paymentMethod",
+        "refundStatus",
+        "total",
+        "read",
+        "createdAt"
+      ]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Trusted admin role assignment keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        }
+      },
+      "required": ["email", "role"]
+    }
+  },
+  "firestore": {
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer takeaway orders with atomic cancellation and refund status tracking."
+    },
+    "/reservations/{reservationId}": {
+      "schema": { "$ref": "#/entities/Reservation" },
+      "description": "Customer dine-in table reservations with guest count (1-50) and optional pre-order."
+    },
+    "/adminNotifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AdminNotification" },
+      "description": "Real-time cancellation notifications read and acknowledged by restaurant admins."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Read-only admin allowlist documents managed via Firebase Console."
+    }
+  }
+}

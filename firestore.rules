@@ -1,0 +1,286 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ============ GLOBAL PRIMITIVES ============
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'pavankumarperumalla952@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    // ============ ENTITY VALIDATORS ============
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'orderId', 'ownerId', 'customerName', 'phone', 'pickupTime', 'notes',
+          'items', 'subtotal', 'gst', 'packaging', 'total',
+          'paymentMethod', 'paymentStatus', 'refundStatus', 'status',
+          'cancellationReason', 'cancellationNote', 'cancelledAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderId', 'ownerId', 'customerName', 'phone', 'pickupTime', 'notes',
+          'items', 'subtotal', 'gst', 'packaging', 'total',
+          'paymentMethod', 'paymentStatus', 'refundStatus', 'status',
+          'cancellationReason', 'cancellationNote', 'cancelledAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.orderId) && data.orderId.size() <= 32
+        && isValidId(data.ownerId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100
+        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 20
+        && data.pickupTime is string && data.pickupTime.size() >= 1 && data.pickupTime.size() <= 40
+        && data.notes is string && data.notes.size() <= 300
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 40
+        && data.items[0] is map
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 500000
+        && data.gst is number && data.gst >= 0 && data.gst <= 100000
+        && data.packaging is number && data.packaging >= 0 && data.packaging <= 5000
+        && data.total is number && data.total >= 0 && data.total <= 605000
+        && data.paymentMethod in ['Cash on Delivery', 'Online Payment']
+        && data.paymentStatus in ['Pending', 'Paid', 'Refund Initiated', 'Refunded', 'Void']
+        && data.refundStatus in ['None', 'Pending', 'Processing', 'Refunded']
+        && data.status in ['Placed', 'Confirmed', 'Preparing', 'Ready', 'Completed', 'Cancelled']
+        && data.cancellationReason is string && data.cancellationReason.size() <= 80
+        && data.cancellationNote is string && data.cancellationNote.size() <= 250
+        && (data.cancelledAt == null || data.cancelledAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReservation(data) {
+      return data.keys().hasAll([
+          'reservationId', 'ownerId', 'guestName', 'phone', 'date', 'timeSlot',
+          'guests', 'seating', 'notes', 'preOrderItems', 'preOrderTotal',
+          'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'reservationId', 'ownerId', 'guestName', 'phone', 'date', 'timeSlot',
+          'guests', 'seating', 'notes', 'preOrderItems', 'preOrderTotal',
+          'status', 'createdAt'
+        ])
+        && isValidId(data.reservationId) && data.reservationId.size() <= 32
+        && isValidId(data.ownerId)
+        && data.guestName is string && data.guestName.size() >= 1 && data.guestName.size() <= 100
+        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 20
+        && data.date is string && data.date.size() >= 8 && data.date.size() <= 20
+        && data.timeSlot is string && data.timeSlot.size() >= 4 && data.timeSlot.size() <= 20
+        && data.guests is number && data.guests >= 1 && data.guests <= 50
+        && data.seating in ['Indoor AC', 'Family Booth', 'Private Dining', 'Window Table']
+        && data.notes is string && data.notes.size() <= 300
+        && data.preOrderItems is list && data.preOrderItems.size() <= 40
+        && data.preOrderTotal is number && data.preOrderTotal >= 0 && data.preOrderTotal <= 500000
+        && data.status in ['Confirmed', 'Cancelled']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAdminNotification(data) {
+      return data.keys().hasAll([
+          'orderId', 'ownerId', 'type', 'customerName', 'phone',
+          'cancellationReason', 'cancellationNote', 'paymentMethod',
+          'refundStatus', 'total', 'read', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'orderId', 'ownerId', 'type', 'customerName', 'phone',
+          'cancellationReason', 'cancellationNote', 'paymentMethod',
+          'refundStatus', 'total', 'read', 'createdAt'
+        ])
+        && isValidId(data.orderId) && data.orderId.size() <= 32
+        && isValidId(data.ownerId)
+        && data.type == 'order_cancelled'
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100
+        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 20
+        && data.cancellationReason is string && data.cancellationReason.size() >= 1 && data.cancellationReason.size() <= 80
+        && data.cancellationNote is string && data.cancellationNote.size() <= 250
+        && data.paymentMethod in ['Cash on Delivery', 'Online Payment']
+        && data.refundStatus in ['None', 'Pending', 'Processing', 'Refunded']
+        && data.total is number && data.total >= 0 && data.total <= 605000
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    // ============ /orders/{orderId} ============
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && (
+        isAdmin() || existing().ownerId == request.auth.uid
+      );
+
+      allow list: if isSignedIn() && (
+        isAdmin() || resource.data.ownerId == request.auth.uid
+      );
+
+      allow create: if isSignedIn()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().orderId == orderId
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'Placed'
+        && incoming().refundStatus == 'None'
+        && incoming().cancellationReason == ''
+        && incoming().cancellationNote == ''
+        && incoming().cancelledAt == null
+        && (
+          (incoming().paymentMethod == 'Cash on Delivery' && incoming().paymentStatus == 'Pending') ||
+          (incoming().paymentMethod == 'Online Payment' && incoming().paymentStatus == 'Paid')
+        )
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().orderId == existing().orderId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Admin lifecycle & refund updates
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'paymentStatus', 'refundStatus', 'updatedAt'
+            ])
+          )
+          ||
+          // Action 2: Customer cancellation (strictly before Preparing, atomic admin notification)
+          (
+            existing().ownerId == request.auth.uid
+            && existing().status in ['Placed', 'Confirmed']
+            && incoming().status == 'Cancelled'
+            && incoming().cancelledAt == request.time
+            && incoming().cancellationReason in [
+              'Ordered by mistake',
+              'Changed my mind',
+              'Wrong items selected',
+              'Delivery taking too long',
+              'Other'
+            ]
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'cancellationReason', 'cancellationNote',
+              'cancelledAt', 'updatedAt', 'paymentStatus', 'refundStatus'
+            ])
+            && (
+              (
+                existing().paymentMethod == 'Online Payment'
+                && existing().paymentStatus == 'Paid'
+                && incoming().paymentStatus == 'Refund Initiated'
+                && incoming().refundStatus == 'Pending'
+              )
+              ||
+              (
+                existing().paymentMethod == 'Cash on Delivery'
+                && incoming().paymentStatus == 'Void'
+                && incoming().refundStatus == 'None'
+              )
+            )
+            && existsAfter(/databases/$(database)/documents/adminNotifications/$(orderId))
+          )
+        );
+
+      // Preserve order history — never allow deletes
+      allow delete: if false;
+    }
+
+    // ============ /reservations/{reservationId} ============
+    match /reservations/{reservationId} {
+      allow get: if isSignedIn() && isValidId(reservationId) && (
+        isAdmin() || existing().ownerId == request.auth.uid
+      );
+
+      allow list: if isSignedIn() && (
+        isAdmin() || resource.data.ownerId == request.auth.uid
+      );
+
+      allow create: if isSignedIn()
+        && isValidId(reservationId)
+        && isValidReservation(incoming())
+        && incoming().reservationId == reservationId
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'Confirmed'
+        && incoming().createdAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(reservationId)
+        && isValidReservation(incoming())
+        && incoming().reservationId == existing().reservationId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+          ||
+          (
+            existing().ownerId == request.auth.uid
+            && existing().status == 'Confirmed'
+            && incoming().status == 'Cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // ============ /adminNotifications/{notificationId} ============
+    match /adminNotifications/{notificationId} {
+      allow get: if isAdmin() && isValidId(notificationId);
+      allow list: if isAdmin();
+
+      // Created strictly inside the atomic order cancellation transaction with exact field parity
+      allow create: if isSignedIn()
+        && isValidId(notificationId)
+        && isValidAdminNotification(incoming())
+        && incoming().orderId == notificationId
+        && incoming().ownerId == request.auth.uid
+        && incoming().read == false
+        && incoming().createdAt == request.time
+        && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.ownerId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.status == 'Cancelled'
+        && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.total == incoming().total
+        && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.customerName == incoming().customerName
+        && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.phone == incoming().phone
+        && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.cancellationReason == incoming().cancellationReason
+        && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.paymentMethod == incoming().paymentMethod
+        && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.refundStatus == incoming().refundStatus;
+
+      // Only admins can mark notifications as read
+      allow update: if isAdmin()
+        && isValidId(notificationId)
+        && isValidAdminNotification(incoming())
+        && incoming().orderId == existing().orderId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+
+      allow delete: if false;
+    }
+
+    // ============ /admins/{userId} ============
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (userId == request.auth.uid || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+  }
+}

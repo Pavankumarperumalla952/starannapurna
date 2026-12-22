@@ -1,0 +1,6 @@
+{
+  "name": "STAR ANNAPURNA",
+  "description": "STAR ANNAPURNA Indian Multi-Cuisine Restaurant — reserve a dine-in table or order authentic Indian cuisine for takeaway across starters, tandoori, breads, fried rice, curries, rice, and biryanis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
