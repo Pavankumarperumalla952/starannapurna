@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, type User } from 'firebase/auth';
 import { Phone } from 'lucide-react';
 import { ActivityView } from './components/ActivityView';
@@ -15,8 +15,15 @@ import { HomeDashboard } from './components/HomeDashboard';
 import { LocationSection } from './components/LocationSection';
 import { MenuItemsView } from './components/MenuItemsView';
 import { ReservationModal } from './components/ReservationModal';
-import { MENU_CATEGORIES } from './data/menu';
 import { auth, googleProvider, testConnection } from './lib/firebase';
+import {
+  checkIsAuthorizedAdmin,
+  checkIsMenuSeeded,
+  formatFirestoreMenuError,
+  seedMenuToFirestoreOnce,
+  subscribeMenuCategories,
+  subscribeMenuItems,
+} from './lib/menuService';
 import {
   cancelOrderAtomically,
   cancelReservationInDb,
@@ -30,9 +37,11 @@ import {
   CancellationReason,
   CartEntry,
   CategoryId,
+  MenuCategory,
   MenuItem,
   PaymentMethod,
   RefundStatus,
+  ReservationCancellationReason,
   ReservationRecord,
   ServiceMode,
   TakeAwayOrderRecord,
@@ -43,7 +52,7 @@ const STORAGE_KEYS = {
   takeAwayCart: 'star_annapurna_take_away_cart',
 } as const;
 
-const VALID_CATEGORY_IDS = new Set<CategoryId>(MENU_CATEGORIES.map((c) => c.id));
+const CATEGORY_ID_REGEX = /^[a-zA-Z0-9_\-]{1,32}$/;
 
 function parseHashToView(hash: string): AppView {
   const clean = hash.replace(/^#/, '').trim();
@@ -52,7 +61,7 @@ function parseHashToView(hash: string): AppView {
 
   const [modePart, catPart] = clean.split('/');
   if (modePart === 'dine-in' || modePart === 'take-away') {
-    if (catPart && VALID_CATEGORY_IDS.has(catPart as CategoryId)) {
+    if (catPart && CATEGORY_ID_REGEX.test(catPart)) {
       return { page: 'items', mode: modePart, categoryId: catPart as CategoryId };
     }
     return { page: 'categories', mode: modePart };
@@ -86,6 +95,51 @@ function countCartItems(cart: Record<string, CartEntry>): number {
   return Object.values(cart).reduce((sum, entry) => sum + entry.quantity, 0);
 }
 
+interface CartSyncResult {
+  syncedCart: Record<string, CartEntry>;
+  notice: string;
+}
+
+function syncCartWithLiveMenu(
+  cart: Record<string, CartEntry>,
+  liveItems: MenuItem[],
+  canSync: boolean,
+): CartSyncResult {
+  if (!canSync) return { syncedCart: cart, notice: '' };
+  const byId: Record<string, MenuItem> = {};
+  for (const item of liveItems) {
+    byId[item.id] = item;
+  }
+  const next: Record<string, CartEntry> = {};
+  const removedNames: string[] = [];
+  const priceChangedNames: string[] = [];
+
+  for (const [id, entry] of Object.entries(cart)) {
+    const live = byId[id];
+    if (!live || live.available === false) {
+      removedNames.push(entry.item.name);
+      continue;
+    }
+    if (live.price !== entry.item.price) {
+      priceChangedNames.push(live.name);
+    }
+    next[id] = { item: live, quantity: entry.quantity };
+  }
+
+  const parts: string[] = [];
+  if (removedNames.length > 0) {
+    parts.push(
+      `Removed unavailable item${removedNames.length > 1 ? 's' : ''}: ${removedNames.join(', ')}.`,
+    );
+  }
+  if (priceChangedNames.length > 0) {
+    parts.push(
+      `Updated live price${priceChangedNames.length > 1 ? 's' : ''} for: ${priceChangedNames.join(', ')}.`,
+    );
+  }
+  return { syncedCart: next, notice: parts.join(' ') };
+}
+
 function StarAnnapurnaApp() {
   const [view, setView] = useState<AppView>(() => parseHashToView(window.location.hash));
   const [activeMode, setActiveMode] = useState<ServiceMode>('dine-in');
@@ -102,9 +156,23 @@ function StarAnnapurnaApp() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
 
+  // Real-time Firestore state for the shared menu catalog
+  const [menuCategories, setMenuCategories] = useState<MenuCategory[]>([]);
+  const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
+  const [categoriesLoaded, setCategoriesLoaded] = useState(false);
+  const [itemsLoaded, setItemsLoaded] = useState(false);
+  const [categoriesError, setCategoriesError] = useState('');
+  const [itemsError, setItemsError] = useState('');
+  const [seedError, setSeedError] = useState('');
+  const [menuRetryKey, setMenuRetryKey] = useState(0);
+  const [isAdminUser, setIsAdminUser] = useState(false);
+  const [menuSeeded, setMenuSeeded] = useState<boolean | null>(null);
+  const [seedingMenu, setSeedingMenu] = useState(false);
+
   // Real-time Firestore state for the signed-in customer
   const [customerOrders, setCustomerOrders] = useState<TakeAwayOrderRecord[]>([]);
   const [customerReservations, setCustomerReservations] = useState<ReservationRecord[]>([]);
+  const [activitySyncError, setActivitySyncError] = useState('');
 
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
   const [cartDrawerMode, setCartDrawerMode] = useState<ServiceMode>('dine-in');
@@ -123,6 +191,38 @@ function StarAnnapurnaApp() {
     void testConnection();
   }, []);
 
+  // Real-time subscriptions to shared menuCategories & menuItems (public read)
+  useEffect(() => {
+    const unsubCategories = subscribeMenuCategories(
+      (cats) => {
+        setMenuCategories(cats);
+        setCategoriesLoaded(true);
+        setCategoriesError('');
+      },
+      (err) => {
+        setCategoriesLoaded(true);
+        setCategoriesError(formatFirestoreMenuError(err, 'menu categories'));
+      },
+    );
+
+    const unsubItems = subscribeMenuItems(
+      (items) => {
+        setMenuItems(items);
+        setItemsLoaded(true);
+        setItemsError('');
+      },
+      (err) => {
+        setItemsLoaded(true);
+        setItemsError(formatFirestoreMenuError(err, 'menu items'));
+      },
+    );
+
+    return () => {
+      unsubCategories();
+      unsubItems();
+    };
+  }, [menuRetryKey]);
+
   // Auth listener
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
@@ -132,22 +232,73 @@ function StarAnnapurnaApp() {
     return unsubscribe;
   }, []);
 
-  // Subscribe to customer's own orders & reservations
+  // Check admin status & immutable menuSeed sentinel (only when verified)
   const uid = user?.uid ?? null;
+  const emailVerified = Boolean(user?.emailVerified);
+  const userEmail = user?.email ?? null;
+
   useEffect(() => {
-    if (!authReady || !uid || !user?.emailVerified) {
-      setCustomerOrders([]);
-      setCustomerReservations([]);
+    let active = true;
+    if (!authReady || !uid || !emailVerified) {
+      setIsAdminUser(false);
+      setMenuSeeded(null);
       return;
     }
 
-    const unsubOrders = subscribeCustomerOrders(uid, setCustomerOrders);
-    const unsubReservations = subscribeCustomerReservations(uid, setCustomerReservations);
+    void (async () => {
+      const adminOk = await checkIsAuthorizedAdmin(uid, userEmail, emailVerified);
+      if (!active) return;
+      setIsAdminUser(adminOk);
+      if (adminOk) {
+        const alreadySeeded = await checkIsMenuSeeded();
+        if (!active) return;
+        setMenuSeeded(alreadySeeded);
+      } else {
+        setMenuSeeded(null);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [authReady, uid, userEmail, emailVerified]);
+
+  // Subscribe to customer's own orders & reservations
+  useEffect(() => {
+    if (!authReady || !uid || !emailVerified) {
+      setCustomerOrders([]);
+      setCustomerReservations([]);
+      setActivitySyncError('');
+      return;
+    }
+
+    const unsubOrders = subscribeCustomerOrders(
+      uid,
+      (orders) => {
+        setCustomerOrders(orders);
+        setActivitySyncError('');
+      },
+      (err) => {
+        console.error('Customer orders subscription error:', err);
+        setActivitySyncError('Unable to sync live orders right now. Please refresh.');
+      },
+    );
+    const unsubReservations = subscribeCustomerReservations(
+      uid,
+      (reservations) => {
+        setCustomerReservations(reservations);
+        setActivitySyncError('');
+      },
+      (err) => {
+        console.error('Customer reservations subscription error:', err);
+        setActivitySyncError('Unable to sync live reservations right now. Please refresh.');
+      },
+    );
     return () => {
       unsubOrders();
       unsubReservations();
     };
-  }, [authReady, uid, user?.emailVerified]);
+  }, [authReady, uid, emailVerified]);
 
   // Sync hash navigation with browser back/forward buttons
   useEffect(() => {
@@ -197,6 +348,7 @@ function StarAnnapurnaApp() {
   };
 
   const addItemToModeCart = (mode: ServiceMode, item: MenuItem) => {
+    if (item.available === false) return;
     const setter = mode === 'dine-in' ? setDineInCart : setTakeAwayCart;
     setter((prev) => {
       const existing = prev[item.id];
@@ -244,9 +396,10 @@ function StarAnnapurnaApp() {
   const handleConfirmReservation = async (
     record: Omit<ReservationRecord, 'id' | 'ownerId' | 'status' | 'createdAt'>,
   ): Promise<ReservationRecord> => {
-    if (!user) {
-      throw new Error('Please sign in with Google to reserve a table.');
+    if (!user || !user.emailVerified) {
+      throw new Error('Please sign in with a verified Google account to reserve a table.');
     }
+    await user.getIdToken();
     const created = await createReservationInDb(user.uid, record);
     setDineInCart({});
     return created;
@@ -287,12 +440,74 @@ function StarAnnapurnaApp() {
     return { refundStatus: result.refundStatus };
   };
 
-  const handleCancelReservation = async (id: string) => {
-    await cancelReservationInDb(id);
+  const handleCancelReservation = async (
+    id: string,
+    reason: ReservationCancellationReason,
+  ) => {
+    if (!user) {
+      throw new Error('Please sign in to cancel your reservation.');
+    }
+    await cancelReservationInDb(id, user.uid, reason);
   };
 
-  const dineInCount = countCartItems(dineInCart);
-  const takeAwayCount = countCartItems(takeAwayCart);
+  const handleSeedMenu = async () => {
+    if (!user || !isAdminUser || seedingMenu) return;
+    setSeedingMenu(true);
+    setSeedError('');
+    try {
+      const result = await seedMenuToFirestoreOnce(user.uid);
+      if (result.seeded || result.reason === 'already-seeded') {
+        setMenuSeeded(true);
+      }
+    } catch (error) {
+      setSeedError(
+        error instanceof Error
+          ? error.message
+          : 'Unable to sync the menu catalog to Firebase.',
+      );
+    } finally {
+      setSeedingMenu(false);
+    }
+  };
+
+  const handleRetryMenu = () => {
+    setCategoriesError('');
+    setItemsError('');
+    setSeedError('');
+    setCategoriesLoaded(false);
+    setItemsLoaded(false);
+    setMenuRetryKey((k) => k + 1);
+  };
+
+  const menuLoading = !categoriesLoaded || !itemsLoaded;
+  const menuError = [categoriesError, itemsError, seedError].filter(Boolean).join(' ');
+  const canSyncCart = itemsLoaded && !itemsError;
+
+  const dineInSync = useMemo(
+    () => syncCartWithLiveMenu(dineInCart, menuItems, canSyncCart),
+    [dineInCart, menuItems, canSyncCart],
+  );
+  const takeAwaySync = useMemo(
+    () => syncCartWithLiveMenu(takeAwayCart, menuItems, canSyncCart),
+    [takeAwayCart, menuItems, canSyncCart],
+  );
+  const liveDineInCart = dineInSync.syncedCart;
+  const liveTakeAwayCart = takeAwaySync.syncedCart;
+
+  const availableMenuItems = useMemo(
+    () => menuItems.filter((item) => item.available !== false),
+    [menuItems],
+  );
+
+  const canSeedMenu =
+    isAdminUser &&
+    !menuError &&
+    menuSeeded === false &&
+    menuCategories.length === 0 &&
+    menuItems.length === 0;
+
+  const dineInCount = countCartItems(liveDineInCart);
+  const takeAwayCount = countCartItems(liveTakeAwayCart);
   const savedActivityCount =
     customerOrders.filter((o) => o.status !== 'Cancelled' && o.status !== 'Completed').length +
     customerReservations.filter((r) => r.status !== 'Cancelled').length;
@@ -336,6 +551,12 @@ function StarAnnapurnaApp() {
         {view.page === 'categories' && (
           <CategoryGridView
             mode={view.mode}
+            categories={menuCategories}
+            items={availableMenuItems}
+            menuLoading={menuLoading}
+            menuError={menuError}
+            canSeedMenu={canSeedMenu}
+            seedingMenu={seedingMenu}
             pickupTime={pickupTime}
             onPickupTimeChange={setPickupTime}
             onBackHome={() => navigate({ page: 'home' })}
@@ -344,6 +565,8 @@ function StarAnnapurnaApp() {
             }
             onSwitchMode={(nextMode) => navigate({ page: 'categories', mode: nextMode })}
             onOpenReserveModal={() => setReserveModalOpen(true)}
+            onSeedMenu={() => void handleSeedMenu()}
+            onRetryMenu={handleRetryMenu}
           />
         )}
 
@@ -351,7 +574,11 @@ function StarAnnapurnaApp() {
           <MenuItemsView
             mode={view.mode}
             categoryId={view.categoryId}
-            cart={view.mode === 'dine-in' ? dineInCart : takeAwayCart}
+            categories={menuCategories}
+            items={availableMenuItems}
+            menuLoading={menuLoading}
+            menuError={menuError}
+            cart={view.mode === 'dine-in' ? liveDineInCart : liveTakeAwayCart}
             onBackHome={() => navigate({ page: 'home' })}
             onBackCategories={() => navigate({ page: 'categories', mode: view.mode })}
             onSwitchCategory={(categoryId) =>
@@ -362,21 +589,34 @@ function StarAnnapurnaApp() {
               updateModeCartQuantity(view.mode, itemId, delta)
             }
             onOpenCart={() => handleOpenCart(view.mode)}
+            onRetryMenu={handleRetryMenu}
           />
         )}
 
         {view.page === 'activity' && (
-          <ActivityView
-            isAuthenticated={Boolean(user && user.emailVerified)}
-            authReady={authReady}
-            reservations={customerReservations}
-            orders={customerOrders}
-            onBackHome={() => navigate({ page: 'home' })}
-            onSignIn={() => void handleSignIn()}
-            onExploreMode={(mode) => navigate({ page: 'categories', mode })}
-            onCancelOrder={handleCancelOrder}
-            onCancelReservation={handleCancelReservation}
-          />
+          <>
+            {activitySyncError && (
+              <div
+                role="alert"
+                className="max-w-[1140px] mx-auto px-4 sm:px-6 lg:px-10 pt-6"
+              >
+                <div className="rounded-2xl bg-[#FDECEA] border border-[#E5B8B2] px-5 py-3.5 text-sm font-medium text-[#8C2D22]">
+                  {activitySyncError}
+                </div>
+              </div>
+            )}
+            <ActivityView
+              isAuthenticated={Boolean(user && user.emailVerified)}
+              authReady={authReady}
+              reservations={customerReservations}
+              orders={customerOrders}
+              onBackHome={() => navigate({ page: 'home' })}
+              onSignIn={() => void handleSignIn()}
+              onExploreMode={(mode) => navigate({ page: 'categories', mode })}
+              onCancelOrder={handleCancelOrder}
+              onCancelReservation={handleCancelReservation}
+            />
+          </>
         )}
       </main>
 
@@ -446,9 +686,10 @@ function StarAnnapurnaApp() {
       <CartDrawer
         open={cartDrawerOpen}
         mode={cartDrawerMode}
-        cart={cartDrawerMode === 'dine-in' ? dineInCart : takeAwayCart}
+        cart={cartDrawerMode === 'dine-in' ? liveDineInCart : liveTakeAwayCart}
         pickupTime={pickupTime}
         isAuthenticated={Boolean(user && user.emailVerified)}
+        cartNotice={cartDrawerMode === 'dine-in' ? dineInSync.notice : takeAwaySync.notice}
         onPickupTimeChange={setPickupTime}
         onClose={() => setCartDrawerOpen(false)}
         onSignIn={handleSignIn}
@@ -463,7 +704,7 @@ function StarAnnapurnaApp() {
       {/* Dine-In Table Reservation Modal */}
       <ReservationModal
         open={reserveModalOpen}
-        preOrderCart={dineInCart}
+        preOrderCart={liveDineInCart}
         isAuthenticated={Boolean(user && user.emailVerified)}
         onClose={() => setReserveModalOpen(false)}
         onSignIn={handleSignIn}

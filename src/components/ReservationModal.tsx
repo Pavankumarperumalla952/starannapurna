@@ -128,9 +128,28 @@ export function ReservationModal({
       setPhone('');
       setNotes('');
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to save reservation. Please try again.',
-      );
+      if (err instanceof Error) {
+        try {
+          const parsed = JSON.parse(err.message) as {
+            error?: string;
+            path?: string | null;
+          };
+          if (parsed && typeof parsed.error === 'string') {
+            const detail = parsed.path ? ` (${parsed.path})` : '';
+            setError(
+              parsed.error.toLowerCase().includes('permission')
+                ? `Missing or insufficient permissions while saving your reservation${detail}. Please sign out and sign back in with a verified Google account, or verify that the deployed Firestore security rules match this app.`
+                : `Unable to save reservation${detail}: ${parsed.error}`,
+            );
+          } else {
+            setError(err.message);
+          }
+        } catch {
+          setError(err.message);
+        }
+      } else {
+        setError('Unable to save reservation. Please try again.');
+      }
     } finally {
       setSubmitting(false);
     }

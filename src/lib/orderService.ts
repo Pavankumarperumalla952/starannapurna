@@ -19,10 +19,11 @@ import {
   PaymentMethod,
   PaymentStatus,
   RefundStatus,
+  ReservationCancellationReason,
   ReservationRecord,
   TakeAwayOrderRecord,
 } from '../types';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 
 function formatTimestamp(ts: unknown): string {
   if (ts instanceof Timestamp) {
@@ -79,7 +80,11 @@ function mapReservationDoc(id: string, data: Record<string, unknown>): Reservati
       : [],
     preOrderTotal: Number(data.preOrderTotal ?? 0),
     status: data.status === 'Cancelled' ? 'Cancelled' : 'Confirmed',
+    cancellationReason:
+      typeof data.cancellationReason === 'string' ? data.cancellationReason : '',
+    cancelledAt: data.cancelledAt ? formatTimestamp(data.cancelledAt) : null,
     createdAt: formatTimestamp(data.createdAt),
+    updatedAt: data.updatedAt ? formatTimestamp(data.updatedAt) : undefined,
   };
 }
 
@@ -87,6 +92,23 @@ function mapNotificationDoc(
   id: string,
   data: Record<string, unknown>,
 ): AdminNotificationRecord {
+  const isReservation = data.type === 'reservation_cancelled';
+  if (isReservation) {
+    return {
+      id,
+      reservationId: String(data.reservationId ?? id),
+      ownerId: String(data.ownerId ?? ''),
+      type: 'reservation_cancelled',
+      customerName: String(data.customerName ?? ''),
+      phone: String(data.phone ?? ''),
+      cancellationReason: String(data.cancellationReason ?? ''),
+      date: String(data.date ?? ''),
+      timeSlot: String(data.timeSlot ?? ''),
+      guests: Number(data.guests ?? 0),
+      read: Boolean(data.read),
+      createdAt: formatTimestamp(data.createdAt),
+    };
+  }
   return {
     id,
     orderId: String(data.orderId ?? id),
@@ -320,35 +342,66 @@ export async function createOrderInDb(input: CreateOrderInput): Promise<TakeAway
 
 export async function createReservationInDb(
   ownerId: string,
-  record: Omit<ReservationRecord, 'id' | 'ownerId' | 'status' | 'createdAt'>,
+  record: Omit<
+    ReservationRecord,
+    'id' | 'ownerId' | 'status' | 'cancellationReason' | 'cancelledAt' | 'createdAt' | 'updatedAt'
+  >,
 ): Promise<ReservationRecord> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified || currentUser.uid !== ownerId) {
+    throw new Error('Please sign in with a verified Google account to reserve a table.');
+  }
+
   const reservationId = `TBL-${Math.floor(100000 + Math.random() * 899999)}`;
   const path = `reservations/${reservationId}`;
   const safeName = record.guestName.trim().slice(0, 100);
   const safePhone = record.phone.trim().slice(0, 20);
+  const safeDate = record.date.trim().slice(0, 20);
+  const safeTimeSlot = record.timeSlot.trim().slice(0, 20);
   const safeNotes = record.notes.trim().slice(0, 300);
-  const boundedGuests = Math.min(50, Math.max(1, Math.round(record.guests)));
+  const rawGuests = Number.isFinite(record.guests) ? Math.round(record.guests) : 2;
+  const boundedGuests = Math.min(50, Math.max(1, rawGuests));
   const boundedPreOrder = record.preOrderItems.slice(0, 40).map((i) => ({
     name: String(i.name).slice(0, 120),
-    quantity: Math.max(1, Math.min(99, Math.round(Number(i.quantity)))),
-    price: Math.max(0, Number(i.price)),
+    quantity: Math.max(1, Math.min(99, Math.round(Number(i.quantity) || 1))),
+    price: Math.max(0, Number.isFinite(Number(i.price)) ? Number(i.price) : 0),
   }));
+  const safePreOrderTotal =
+    Number.isFinite(record.preOrderTotal) && record.preOrderTotal >= 0
+      ? Math.min(500000, record.preOrderTotal)
+      : 0;
+
+  if (safeName.length < 1) {
+    throw new Error('Please enter your full name.');
+  }
+  if (safePhone.length < 7) {
+    throw new Error('Please enter a valid phone number (at least 7 characters).');
+  }
+  if (safeDate.length < 8) {
+    throw new Error('Please select a valid reservation date.');
+  }
+  if (safeTimeSlot.length < 4) {
+    throw new Error('Please select a valid reservation time slot.');
+  }
 
   try {
     await setDoc(doc(db, 'reservations', reservationId), {
       reservationId,
-      ownerId,
+      ownerId: currentUser.uid,
       guestName: safeName,
       phone: safePhone,
-      date: record.date,
-      timeSlot: record.timeSlot,
+      date: safeDate,
+      timeSlot: safeTimeSlot,
       guests: boundedGuests,
       seating: record.seating,
       notes: safeNotes,
       preOrderItems: boundedPreOrder,
-      preOrderTotal: record.preOrderTotal,
+      preOrderTotal: safePreOrderTotal,
       status: 'Confirmed',
+      cancellationReason: '',
+      cancelledAt: null,
       createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -356,17 +409,19 @@ export async function createReservationInDb(
 
   return {
     id: reservationId,
-    ownerId,
+    ownerId: currentUser.uid,
     guestName: safeName,
     phone: safePhone,
-    date: record.date,
-    timeSlot: record.timeSlot,
+    date: safeDate,
+    timeSlot: safeTimeSlot,
     guests: boundedGuests,
     seating: record.seating,
     notes: safeNotes,
     preOrderItems: boundedPreOrder,
-    preOrderTotal: record.preOrderTotal,
+    preOrderTotal: safePreOrderTotal,
     status: 'Confirmed',
+    cancellationReason: '',
+    cancelledAt: null,
     createdAt: new Date().toLocaleString('en-IN', {
       dateStyle: 'medium',
       timeStyle: 'short',
@@ -374,14 +429,68 @@ export async function createReservationInDb(
   };
 }
 
-export async function cancelReservationInDb(reservationId: string): Promise<void> {
-  const path = `reservations/${reservationId}`;
+/**
+ * Atomically cancels a customer dine-in reservation inside a Firestore transaction:
+ * 1. Verifies the reservation exists, belongs to ownerId, and is currently 'Confirmed'.
+ * 2. Prevents duplicate cancellation requests.
+ * 3. Records cancellationReason, cancelledAt, and updatedAt using serverTimestamp().
+ * 4. Creates adminNotifications/{reservationId} atomically with exact parity.
+ */
+export async function cancelReservationInDb(
+  reservationId: string,
+  ownerId: string,
+  reason: ReservationCancellationReason,
+): Promise<void> {
+  const reservationRef = doc(db, 'reservations', reservationId);
+  const notifRef = doc(db, 'adminNotifications', reservationId);
+
   try {
-    await updateDoc(doc(db, 'reservations', reservationId), {
-      status: 'Cancelled',
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(reservationRef);
+      if (!snap.exists()) {
+        throw new Error('Reservation not found.');
+      }
+
+      const current = snap.data();
+      if (current.ownerId !== ownerId) {
+        throw new Error('You do not have permission to cancel this reservation.');
+      }
+
+      if (current.status === 'Cancelled') {
+        throw new Error('This reservation has already been cancelled.');
+      }
+
+      tx.update(reservationRef, {
+        status: 'Cancelled',
+        cancellationReason: reason,
+        cancelledAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(notifRef, {
+        reservationId,
+        ownerId,
+        type: 'reservation_cancelled',
+        customerName: String(current.guestName),
+        phone: String(current.phone),
+        cancellationReason: reason,
+        date: String(current.date),
+        timeSlot: String(current.timeSlot),
+        guests: Number(current.guests),
+        read: false,
+        createdAt: serverTimestamp(),
+      });
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    if (
+      error instanceof Error &&
+      (error.message.includes('already been cancelled') ||
+        error.message.includes('Reservation not found') ||
+        error.message.includes('permission to cancel'))
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, `reservations/${reservationId}`);
   }
 }
 

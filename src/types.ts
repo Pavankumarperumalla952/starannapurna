@@ -7,7 +7,8 @@ export type CategoryId =
   | 'fried-rice'
   | 'curries'
   | 'rice'
-  | 'biryanis';
+  | 'biryanis'
+  | (string & {});
 
 export type DietaryType = 'veg' | 'non-veg';
 export type SpiceLevel = 'Mild' | 'Medium' | 'Spicy';
@@ -41,6 +42,17 @@ export const CANCELLATION_REASONS = [
 
 export type CancellationReason = (typeof CANCELLATION_REASONS)[number];
 
+export const RESERVATION_CANCELLATION_REASONS = [
+  'Change of plans',
+  'Wrong date or time selected',
+  'Booked by mistake',
+  'Group size changed',
+  'Other',
+] as const;
+
+export type ReservationCancellationReason =
+  (typeof RESERVATION_CANCELLATION_REASONS)[number];
+
 export interface MenuCategory {
   id: CategoryId;
   name: string;
@@ -48,6 +60,7 @@ export interface MenuCategory {
   tagline: string;
   image: string;
   imageAlt: string;
+  sortOrder?: number;
 }
 
 export interface MenuItem {
@@ -59,6 +72,8 @@ export interface MenuItem {
   dietary: DietaryType;
   spice: SpiceLevel;
   signature?: boolean;
+  available?: boolean;
+  sortOrder?: number;
 }
 
 export interface CartEntry {
@@ -85,7 +100,10 @@ export interface ReservationRecord {
   preOrderItems: OrderItemSnapshot[];
   preOrderTotal: number;
   status: 'Confirmed' | 'Cancelled';
+  cancellationReason?: string;
+  cancelledAt?: string | null;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface TakeAwayOrderRecord {
@@ -113,16 +131,20 @@ export interface TakeAwayOrderRecord {
 
 export interface AdminNotificationRecord {
   id: string;
-  orderId: string;
+  orderId?: string;
+  reservationId?: string;
   ownerId: string;
-  type: 'order_cancelled';
+  type: 'order_cancelled' | 'reservation_cancelled';
   customerName: string;
   phone: string;
   cancellationReason: string;
-  cancellationNote: string;
-  paymentMethod: PaymentMethod;
-  refundStatus: RefundStatus;
-  total: number;
+  cancellationNote?: string;
+  paymentMethod?: PaymentMethod;
+  refundStatus?: RefundStatus;
+  total?: number;
+  date?: string;
+  timeSlot?: string;
+  guests?: number;
   read: boolean;
   createdAt: string;
 }

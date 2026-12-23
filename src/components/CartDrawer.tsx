@@ -20,6 +20,7 @@ interface CartDrawerProps {
   cart: Record<string, CartEntry>;
   pickupTime: string;
   isAuthenticated: boolean;
+  cartNotice?: string;
   onPickupTimeChange: (time: string) => void;
   onClose: () => void;
   onSignIn: () => Promise<void>;
@@ -48,6 +49,7 @@ export function CartDrawer({
   cart,
   pickupTime,
   isAuthenticated,
+  cartNotice,
   onPickupTimeChange,
   onClose,
   onSignIn,
@@ -82,6 +84,10 @@ export function CartDrawer({
 
   const handleTakeAwaySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (entries.length === 0) {
+      setFormError('Your order bag is empty. Please add an available dish first.');
+      return;
+    }
     if (!isAuthenticated) {
       setFormError('Please sign in with Google to place and track your order securely.');
       return;
@@ -163,6 +169,16 @@ export function CartDrawer({
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {/* Live Menu Sync Notice */}
+        {cartNotice && !confirmedOrder && (
+          <div
+            role="status"
+            className="mx-6 mt-4 rounded-xl bg-[#FDF4E0] border border-[#E5D4B3] px-4 py-2.5 text-xs font-medium text-[#7A5915]"
+          >
+            {cartNotice}
+          </div>
+        )}
 
         {/* Confirmed Order Receipt */}
         {confirmedOrder ? (

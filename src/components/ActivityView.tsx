@@ -15,11 +15,13 @@ import {
   CancellationReason,
   OrderStatus,
   RefundStatus,
+  ReservationCancellationReason,
   ReservationRecord,
   ServiceMode,
   TakeAwayOrderRecord,
 } from '../types';
 import { CancelOrderModal } from './CancelOrderModal';
+import { CancelReservationModal } from './CancelReservationModal';
 
 interface ActivityViewProps {
   isAuthenticated: boolean;
@@ -34,7 +36,7 @@ interface ActivityViewProps {
     reason: CancellationReason,
     note: string,
   ) => Promise<{ refundStatus: RefundStatus }>;
-  onCancelReservation: (id: string) => Promise<void>;
+  onCancelReservation: (id: string, reason: ReservationCancellationReason) => Promise<void>;
 }
 
 const TRACK_STEPS: OrderStatus[] = ['Placed', 'Confirmed', 'Preparing', 'Ready', 'Completed'];
@@ -84,6 +86,9 @@ export function ActivityView({
   const [targetOrder, setTargetOrder] = useState<TakeAwayOrderRecord | null>(null);
   const [cancelSubmitting, setCancelSubmitting] = useState(false);
   const [cancelError, setCancelError] = useState('');
+  const [targetReservation, setTargetReservation] = useState<ReservationRecord | null>(null);
+  const [resCancelSubmitting, setResCancelSubmitting] = useState(false);
+  const [resCancelError, setResCancelError] = useState('');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null,
   );
@@ -125,19 +130,24 @@ export function ActivityView({
     }
   };
 
-  const handleCancelReservationClick = async (id: string) => {
+  const handleConfirmCancelReservation = async (reason: ReservationCancellationReason) => {
+    if (!targetReservation || resCancelSubmitting) return;
+    setResCancelSubmitting(true);
+    setResCancelError('');
     setFeedback(null);
     try {
-      await onCancelReservation(id);
+      await onCancelReservation(targetReservation.id, reason);
       setFeedback({
         type: 'success',
-        text: `Reservation ${id} has been cancelled.`,
+        text: `Reservation ${targetReservation.id} has been cancelled. The restaurant admin has been notified.`,
       });
+      setTargetReservation(null);
     } catch (error) {
-      setFeedback({
-        type: 'error',
-        text: error instanceof Error ? error.message : 'Unable to cancel reservation.',
-      });
+      setResCancelError(
+        error instanceof Error ? error.message : 'Unable to cancel reservation.',
+      );
+    } finally {
+      setResCancelSubmitting(false);
     }
   };
 
@@ -510,6 +520,19 @@ export function ActivityView({
                             </p>
                           </div>
                         )}
+                        {res.status === 'Cancelled' && (
+                          <div className="mt-4 rounded-xl border border-[#E5B8B2] bg-[#FDECEA]/60 p-3.5 space-y-1 text-xs text-[#3B2214]">
+                            <p className="flex items-center gap-1.5 font-semibold text-[#8C2D22] tabular-nums">
+                              <Clock className="w-3.5 h-3.5 shrink-0" />
+                              Cancelled on {res.cancelledAt || res.updatedAt || res.createdAt}
+                            </p>
+                            {res.cancellationReason && (
+                              <p>
+                                Reason: <strong>{res.cancellationReason}</strong>
+                              </p>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       <div className="pt-3 border-t border-[#F2E8D6] flex items-center justify-between">
@@ -517,7 +540,10 @@ export function ActivityView({
                         {res.status !== 'Cancelled' && (
                           <button
                             type="button"
-                            onClick={() => handleCancelReservationClick(res.id)}
+                            onClick={() => {
+                              setResCancelError('');
+                              setTargetReservation(res);
+                            }}
                             className="inline-flex items-center gap-1 text-xs font-semibold text-[#9B3B2E] hover:underline cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -544,6 +570,18 @@ export function ActivityView({
           setCancelError('');
         }}
         onConfirmCancel={handleConfirmCancel}
+      />
+
+      {/* Reservation Cancellation Popup Modal */}
+      <CancelReservationModal
+        reservation={targetReservation}
+        submitting={resCancelSubmitting}
+        errorMessage={resCancelError}
+        onKeepReservation={() => {
+          setTargetReservation(null);
+          setResCancelError('');
+        }}
+        onConfirmCancel={handleConfirmCancelReservation}
       />
     </div>
   );

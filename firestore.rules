@@ -76,12 +76,12 @@ service cloud.firestore {
       return data.keys().hasAll([
           'reservationId', 'ownerId', 'guestName', 'phone', 'date', 'timeSlot',
           'guests', 'seating', 'notes', 'preOrderItems', 'preOrderTotal',
-          'status', 'createdAt'
+          'status', 'cancellationReason', 'cancelledAt', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'reservationId', 'ownerId', 'guestName', 'phone', 'date', 'timeSlot',
           'guests', 'seating', 'notes', 'preOrderItems', 'preOrderTotal',
-          'status', 'createdAt'
+          'status', 'cancellationReason', 'cancelledAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.reservationId) && data.reservationId.size() <= 32
         && isValidId(data.ownerId)
@@ -95,10 +95,13 @@ service cloud.firestore {
         && data.preOrderItems is list && data.preOrderItems.size() <= 40
         && data.preOrderTotal is number && data.preOrderTotal >= 0 && data.preOrderTotal <= 500000
         && data.status in ['Confirmed', 'Cancelled']
-        && data.createdAt is timestamp;
+        && data.cancellationReason is string && data.cancellationReason.size() <= 80
+        && (data.cancelledAt == null || data.cancelledAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
-    function isValidAdminNotification(data) {
+    function isValidOrderCancelledNotification(data) {
       return data.keys().hasAll([
           'orderId', 'ownerId', 'type', 'customerName', 'phone',
           'cancellationReason', 'cancellationNote', 'paymentMethod',
@@ -121,6 +124,159 @@ service cloud.firestore {
         && data.total is number && data.total >= 0 && data.total <= 605000
         && data.read is bool
         && data.createdAt is timestamp;
+    }
+
+    function isValidReservationCancelledNotification(data) {
+      return data.keys().hasAll([
+          'reservationId', 'ownerId', 'type', 'customerName', 'phone',
+          'cancellationReason', 'date', 'timeSlot', 'guests', 'read', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'reservationId', 'ownerId', 'type', 'customerName', 'phone',
+          'cancellationReason', 'date', 'timeSlot', 'guests', 'read', 'createdAt'
+        ])
+        && isValidId(data.reservationId) && data.reservationId.size() <= 32
+        && isValidId(data.ownerId)
+        && data.type == 'reservation_cancelled'
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100
+        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 20
+        && data.cancellationReason is string && data.cancellationReason.size() >= 1 && data.cancellationReason.size() <= 80
+        && data.date is string && data.date.size() >= 8 && data.date.size() <= 20
+        && data.timeSlot is string && data.timeSlot.size() >= 4 && data.timeSlot.size() <= 20
+        && data.guests is number && data.guests >= 1 && data.guests <= 50
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAdminNotification(data) {
+      return isValidOrderCancelledNotification(data)
+        || isValidReservationCancelledNotification(data);
+    }
+
+    function isValidMenuCategory(data) {
+      return data.keys().hasAll([
+          'categoryId', 'name', 'tagline', 'image', 'imageAlt',
+          'sortOrder', 'count', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'categoryId', 'name', 'tagline', 'image', 'imageAlt',
+          'sortOrder', 'count', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.categoryId) && data.categoryId.size() <= 32
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.tagline is string && data.tagline.size() <= 200
+        && data.image is string && data.image.size() >= 1 && data.image.size() <= 300
+        && data.imageAlt is string && data.imageAlt.size() <= 200
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000
+        && data.count is number && data.count >= 0 && data.count <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMenuItem(data) {
+      return data.keys().hasAll([
+          'itemId', 'categoryId', 'name', 'description', 'price',
+          'dietary', 'spice', 'signature', 'available', 'sortOrder',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'itemId', 'categoryId', 'name', 'description', 'price',
+          'dietary', 'spice', 'signature', 'available', 'sortOrder',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.itemId) && data.itemId.size() <= 32
+        && isValidId(data.categoryId) && data.categoryId.size() <= 32
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.description is string && data.description.size() <= 300
+        && data.price is number && data.price >= 0 && data.price <= 100000
+        && data.dietary in ['veg', 'non-veg']
+        && data.spice in ['Mild', 'Medium', 'Spicy']
+        && data.signature is bool
+        && data.available is bool
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMenuSeedMeta(data) {
+      return data.keys().hasAll(['seeded', 'categoryCount', 'itemCount', 'seededBy', 'seededAt'])
+        && data.keys().hasOnly(['seeded', 'categoryCount', 'itemCount', 'seededBy', 'seededAt'])
+        && data.seeded == true
+        && data.categoryCount is number && data.categoryCount >= 1 && data.categoryCount <= 100
+        && data.itemCount is number && data.itemCount >= 1 && data.itemCount <= 1000
+        && isValidId(data.seededBy)
+        && data.seededAt is timestamp;
+    }
+
+    // ============ /menuCategories/{categoryId} ============
+    // Public catalog read; write strictly restricted to authorized admins.
+    match /menuCategories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+
+      allow create: if isAdmin()
+        && isValidId(categoryId)
+        && isValidMenuCategory(incoming())
+        && incoming().categoryId == categoryId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(categoryId)
+        && isValidMenuCategory(incoming())
+        && incoming().categoryId == existing().categoryId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'tagline', 'image', 'imageAlt', 'sortOrder', 'count', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    // ============ /menuItems/{itemId} ============
+    // Public catalog read; write strictly restricted to authorized admins.
+    match /menuItems/{itemId} {
+      allow get: if isValidId(itemId);
+      allow list: if true;
+
+      allow create: if isAdmin()
+        && isValidId(itemId)
+        && isValidMenuItem(incoming())
+        && incoming().itemId == itemId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/menuCategories/$(incoming().categoryId));
+
+      allow update: if isAdmin()
+        && isValidId(itemId)
+        && isValidMenuItem(incoming())
+        && incoming().itemId == existing().itemId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'categoryId', 'name', 'description', 'price',
+          'dietary', 'spice', 'signature', 'available', 'sortOrder', 'updatedAt'
+        ])
+        && existsAfter(/databases/$(database)/documents/menuCategories/$(incoming().categoryId));
+
+      allow delete: if isAdmin() && isValidId(itemId);
+    }
+
+    // ============ /appMeta/{metaId} ============
+    // Immutable one-time seed sentinel so Admin Panel edits can never be overwritten.
+    match /appMeta/{metaId} {
+      allow get: if isAdmin() && isValidId(metaId) && metaId == 'menuSeed';
+      allow list: if false;
+
+      allow create: if isAdmin()
+        && isValidId(metaId)
+        && metaId == 'menuSeed'
+        && isValidMenuSeedMeta(incoming())
+        && incoming().seededBy == request.auth.uid
+        && incoming().seededAt == request.time;
+
+      allow update, delete: if false;
     }
 
     // ============ /orders/{orderId} ============
@@ -221,7 +377,10 @@ service cloud.firestore {
         && incoming().reservationId == reservationId
         && incoming().ownerId == request.auth.uid
         && incoming().status == 'Confirmed'
-        && incoming().createdAt == request.time;
+        && incoming().cancellationReason == ''
+        && incoming().cancelledAt == null
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
 
       allow update: if isSignedIn()
         && isValidId(reservationId)
@@ -229,17 +388,37 @@ service cloud.firestore {
         && incoming().reservationId == existing().reservationId
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+          // Action 1: Admin status update
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'cancellationReason', 'cancelledAt', 'updatedAt'
+            ])
+          )
           ||
+          // Action 2: Customer cancellation (atomic timestamp, reason & admin notification)
           (
             existing().ownerId == request.auth.uid
             && existing().status == 'Confirmed'
             && incoming().status == 'Cancelled'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+            && incoming().cancelledAt == request.time
+            && incoming().cancellationReason in [
+              'Change of plans',
+              'Wrong date or time selected',
+              'Booked by mistake',
+              'Group size changed',
+              'Other'
+            ]
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'cancellationReason', 'cancelledAt', 'updatedAt'
+            ])
+            && existsAfter(/databases/$(database)/documents/adminNotifications/$(reservationId))
           )
         );
 
+      // Preserve reservation history — never allow deletes
       allow delete: if false;
     }
 
@@ -248,29 +427,47 @@ service cloud.firestore {
       allow get: if isAdmin() && isValidId(notificationId);
       allow list: if isAdmin();
 
-      // Created strictly inside the atomic order cancellation transaction with exact field parity
+      // Created strictly inside atomic cancellation transactions with exact field parity
       allow create: if isSignedIn()
         && isValidId(notificationId)
         && isValidAdminNotification(incoming())
-        && incoming().orderId == notificationId
         && incoming().ownerId == request.auth.uid
         && incoming().read == false
         && incoming().createdAt == request.time
-        && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.ownerId == request.auth.uid
-        && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.status == 'Cancelled'
-        && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.total == incoming().total
-        && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.customerName == incoming().customerName
-        && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.phone == incoming().phone
-        && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.cancellationReason == incoming().cancellationReason
-        && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.paymentMethod == incoming().paymentMethod
-        && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.refundStatus == incoming().refundStatus;
+        && (
+          (
+            incoming().type == 'order_cancelled'
+            && incoming().orderId == notificationId
+            && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.ownerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.status == 'Cancelled'
+            && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.total == incoming().total
+            && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.customerName == incoming().customerName
+            && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.phone == incoming().phone
+            && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.cancellationReason == incoming().cancellationReason
+            && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.paymentMethod == incoming().paymentMethod
+            && getAfter(/databases/$(database)/documents/orders/$(notificationId)).data.refundStatus == incoming().refundStatus
+          )
+          ||
+          (
+            incoming().type == 'reservation_cancelled'
+            && incoming().reservationId == notificationId
+            && getAfter(/databases/$(database)/documents/reservations/$(notificationId)).data.ownerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/reservations/$(notificationId)).data.status == 'Cancelled'
+            && getAfter(/databases/$(database)/documents/reservations/$(notificationId)).data.guestName == incoming().customerName
+            && getAfter(/databases/$(database)/documents/reservations/$(notificationId)).data.phone == incoming().phone
+            && getAfter(/databases/$(database)/documents/reservations/$(notificationId)).data.cancellationReason == incoming().cancellationReason
+            && getAfter(/databases/$(database)/documents/reservations/$(notificationId)).data.date == incoming().date
+            && getAfter(/databases/$(database)/documents/reservations/$(notificationId)).data.timeSlot == incoming().timeSlot
+            && getAfter(/databases/$(database)/documents/reservations/$(notificationId)).data.guests == incoming().guests
+          )
+        );
 
       // Only admins can mark notifications as read
       allow update: if isAdmin()
         && isValidId(notificationId)
         && isValidAdminNotification(incoming())
-        && incoming().orderId == existing().orderId
         && incoming().ownerId == existing().ownerId
+        && incoming().type == existing().type
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
 

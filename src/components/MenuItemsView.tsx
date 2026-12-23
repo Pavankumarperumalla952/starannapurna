@@ -1,12 +1,16 @@
 import { useMemo, useState } from 'react';
 import { ArrowLeft, Minus, Plus, Search, ShoppingBag, X } from 'lucide-react';
-import { formatINR, getCategoryById, getItemsByCategory, MENU_CATEGORIES } from '../data/menu';
-import { CartEntry, CategoryId, DietaryType, MenuItem, ServiceMode } from '../types';
+import { formatINR } from '../data/menu';
+import { CartEntry, CategoryId, DietaryType, MenuCategory, MenuItem, ServiceMode } from '../types';
 import { FoodImage } from './FoodImage';
 
 interface MenuItemsViewProps {
   mode: ServiceMode;
   categoryId: CategoryId;
+  categories: MenuCategory[];
+  items: MenuItem[];
+  menuLoading: boolean;
+  menuError: string;
   cart: Record<string, CartEntry>;
   onBackHome: () => void;
   onBackCategories: () => void;
@@ -14,11 +18,16 @@ interface MenuItemsViewProps {
   onAddItem: (item: MenuItem) => void;
   onUpdateQuantity: (itemId: string, delta: number) => void;
   onOpenCart: () => void;
+  onRetryMenu?: () => void;
 }
 
 export function MenuItemsView({
   mode,
   categoryId,
+  categories,
+  items,
+  menuLoading,
+  menuError,
   cart,
   onBackHome,
   onBackCategories,
@@ -26,12 +35,21 @@ export function MenuItemsView({
   onAddItem,
   onUpdateQuantity,
   onOpenCart,
+  onRetryMenu,
 }: MenuItemsViewProps) {
   const [dietFilter, setDietFilter] = useState<'all' | DietaryType>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const category = getCategoryById(categoryId);
-  const allCategoryItems = useMemo(() => getItemsByCategory(categoryId), [categoryId]);
+  const category =
+    categories.find((cat) => cat.id === categoryId) ?? categories[0] ?? null;
+
+  const allCategoryItems = useMemo(
+    () =>
+      category
+        ? items.filter((item) => item.categoryId === category.id && item.available !== false)
+        : [],
+    [items, category],
+  );
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -52,6 +70,55 @@ export function MenuItemsView({
   }, [cart]);
 
   const isDineIn = mode === 'dine-in';
+
+  if (menuLoading) {
+    return (
+      <div className="max-w-[1260px] mx-auto px-4 sm:px-6 lg:px-10 py-10 space-y-6 animate-pulse" aria-live="polite" aria-busy="true">
+        <p className="sr-only">Loading dishes from Star Annapurna database...</p>
+        <div className="h-[200px] rounded-[24px] bg-[#ECE0CB]" />
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="h-40 rounded-[18px] bg-[#FFFDF8] card-luxury-shadow p-6 space-y-3">
+              <div className="h-4 w-24 rounded bg-[#ECE0CB]" />
+              <div className="h-6 w-2/3 rounded bg-[#ECE0CB]" />
+              <div className="h-4 w-full rounded bg-[#F0E6D3]" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (!category) {
+    return (
+      <div className="max-w-[1260px] mx-auto px-4 sm:px-6 lg:px-10 py-14 text-center">
+        <p className="font-serif text-xl text-[#26150B] mb-4">
+          {menuError || 'This category is not available yet.'}
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          {menuError && onRetryMenu && (
+            <button
+              type="button"
+              onClick={onRetryMenu}
+              className="px-6 py-2.5 rounded-full bg-[#8C2D22] hover:bg-[#6E2219] text-[#FFFDF8] text-sm font-semibold cursor-pointer transition-colors"
+            >
+              Retry
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onBackCategories}
+            className="px-6 py-2.5 rounded-full bg-[#D9AC54] hover:bg-[#C8983D] text-[#26150B] text-sm font-semibold cursor-pointer"
+          >
+            Back to Categories
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const getCategoryCount = (cat: MenuCategory): number =>
+    items.filter((item) => item.categoryId === cat.id && item.available !== false).length;
 
   return (
     <div className="animate-sa-fade-up max-w-[1260px] mx-auto px-4 sm:px-6 lg:px-10 py-8 sm:py-10 pb-28">
@@ -80,6 +147,24 @@ export function MenuItemsView({
         </p>
       </div>
 
+      {menuError && (
+        <div
+          role="alert"
+          className="mb-6 rounded-2xl bg-[#FDECEA] border border-[#E5B8B2] px-5 py-4 text-sm font-medium text-[#8C2D22] flex flex-wrap items-center justify-between gap-3"
+        >
+          <span>{menuError}</span>
+          {onRetryMenu && (
+            <button
+              type="button"
+              onClick={onRetryMenu}
+              className="px-4 py-1.5 rounded-full bg-[#8C2D22] hover:bg-[#6E2219] text-[#FFFDF8] text-xs font-semibold cursor-pointer transition-colors"
+            >
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Category Hero Strip */}
       <div className="relative rounded-[24px] overflow-hidden bg-[#26150B] card-luxury-shadow mb-7">
         <div className="grid grid-cols-1 md:grid-cols-12 items-stretch">
@@ -99,7 +184,7 @@ export function MenuItemsView({
             <p className="text-xs font-medium tracking-[0.14em] uppercase text-[#E9C878]">
               {isDineIn ? 'Reserve Dine In' : 'Take Away'}
               <span aria-hidden="true" className="mx-2 opacity-60">·</span>
-              <span className="tabular-nums">{category.count} Dishes</span>
+              <span className="tabular-nums">{allCategoryItems.length} Dishes</span>
             </p>
             <h1 className="mt-2 font-serif text-3xl sm:text-4xl font-bold text-[#FFFDF8] leading-tight">
               {category.name}
@@ -118,8 +203,8 @@ export function MenuItemsView({
           aria-label="Menu categories"
           className="inline-flex items-center gap-2 min-w-max"
         >
-          {MENU_CATEGORIES.map((cat) => {
-            const active = cat.id === categoryId;
+          {categories.map((cat) => {
+            const active = cat.id === category.id;
             return (
               <button
                 key={cat.id}
@@ -138,7 +223,7 @@ export function MenuItemsView({
                 }`}
               >
                 {cat.name}{' '}
-                <span className="tabular-nums opacity-75">({cat.count})</span>
+                <span className="tabular-nums opacity-75">({getCategoryCount(cat)})</span>
               </button>
             );
           })}
@@ -203,7 +288,23 @@ export function MenuItemsView({
       </p>
 
       {/* Menu Item Cards Grid */}
-      {filteredItems.length === 0 ? (
+      {allCategoryItems.length === 0 ? (
+        <div className="rounded-[20px] bg-[#FFFDF8] card-luxury-shadow px-6 py-14 text-center">
+          <p className="font-serif text-xl text-[#26150B] mb-2">
+            No dishes currently available in {category.name}
+          </p>
+          <p className="text-sm text-[#6B5340] mb-5">
+            Please check back shortly or explore another category.
+          </p>
+          <button
+            type="button"
+            onClick={onBackCategories}
+            className="px-6 py-2.5 rounded-full bg-[#D9AC54] hover:bg-[#C8983D] text-[#26150B] text-sm font-semibold cursor-pointer transition-colors"
+          >
+            Browse All Categories
+          </button>
+        </div>
+      ) : filteredItems.length === 0 ? (
         <div className="rounded-[20px] bg-[#FFFDF8] card-luxury-shadow px-6 py-14 text-center">
           <p className="font-serif text-xl text-[#26150B] mb-2">No dishes matched your filter</p>
           <p className="text-sm text-[#6B5340] mb-5">
@@ -225,11 +326,16 @@ export function MenuItemsView({
           {filteredItems.map((item) => {
             const qty = cart[item.id]?.quantity ?? 0;
             const isVeg = item.dietary === 'veg';
+            const isAvailable = item.available !== false;
 
             return (
               <article
                 key={item.id}
-                className="flex flex-col justify-between bg-[#FFFDF8] rounded-[18px] p-5 sm:p-6 card-luxury-shadow hover:shadow-[0_18px_40px_-18px_rgba(50,30,17,0.28)] transition-shadow duration-200"
+                className={`flex flex-col justify-between bg-[#FFFDF8] rounded-[18px] p-5 sm:p-6 card-luxury-shadow transition-shadow duration-200 ${
+                  isAvailable
+                    ? 'hover:shadow-[0_18px_40px_-18px_rgba(50,30,17,0.28)]'
+                    : 'opacity-70'
+                }`}
               >
                 <div>
                   {/* Quiet unboxed dietary & spice metadata */}
@@ -274,10 +380,18 @@ export function MenuItemsView({
                 {/* Action Footer */}
                 <div className="mt-5 pt-4 border-t border-[#F2E8D6] flex items-center justify-between">
                   <span className="text-xs text-[#8C7259]">
-                    {isDineIn ? 'Add to table pre-order' : 'Packed fresh for pickup'}
+                    {!isAvailable
+                      ? 'Temporarily unavailable'
+                      : isDineIn
+                        ? 'Add to table pre-order'
+                        : 'Packed fresh for pickup'}
                   </span>
 
-                  {qty === 0 ? (
+                  {!isAvailable ? (
+                    <span className="px-4 py-2 rounded-full bg-[#ECE0CB] text-[#6B5340] text-xs font-semibold whitespace-nowrap">
+                      Unavailable
+                    </span>
+                  ) : qty === 0 ? (
                     <button
                       type="button"
                       onClick={() => onAddItem(item)}
